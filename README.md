@@ -89,8 +89,6 @@ The plugin adds:
 - `/wrist-bridge:pair`: pairs a watch, or adds this Mac to a paired one.
 - `/wrist-bridge:status`: checks the bridge and fixes what's wrong.
 - A skill, so Claude can set up, check or fix Wrist Bridge when you ask it to.
-- A check at session start that warns you when the bridge is down or off the relay. It says
-  nothing when all is well.
 
 Prefer just the skill? Copy [SKILL.md](plugin/skills/wrist-bridge/SKILL.md) into
 `~/.claude/skills/wrist-bridge/`:

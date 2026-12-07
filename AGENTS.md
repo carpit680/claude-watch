@@ -122,8 +122,10 @@ Ask the user to edit their watch face and add the **Sessions** and/or **Usage** 
 - **Plugin:** `plugin/` is the Claude Code plugin, and `.claude-plugin/marketplace.json` lists it.
   - `plugin/skills/wrist-bridge/SKILL.md` is a standalone copy of these setup steps for people
     without a clone. Keep it in step with this file and the bridge's commands.
-  - `plugin/commands/` has the slash commands. `plugin/hooks/check-bridge.sh` warns at session
-    start when the bridge is down.
+  - `plugin/commands/` has the slash commands.
+  - The plugin is listed in Anthropic's plugin directory, which accepts no hooks, scripts or
+    `allowed-tools` (beyond Read, Grep, Glob, LS) from unverified accounts. Keep it to skills and
+    commands.
   - Bump `version` in `plugin/.claude-plugin/plugin.json` on every change, or users won't get it.
   - Check with `claude plugin validate --strict .` and
     `claude plugin validate --strict --profile directory plugin`.

@@ -1,7 +1,7 @@
 {
   "name": "wrist-bridge",
-  "version": "1.0.0",
-  "description": "See, answer and start your Mac's Claude Code sessions from an Apple Watch. Sets up the Wrist Bridge companion, pairs your watch, and warns you when the bridge is down.",
+  "version": "1.0.1",
+  "description": "See, answer and start your Mac's Claude Code sessions from an Apple Watch. Sets up the Wrist Bridge companion, pairs your watch, and checks and fixes the connection.",
   "author": {
     "name": "carpit680",
     "url": "https://github.com/carpit680"
@@ -15,11 +15,5 @@
     "notifications",
     "remote",
     "mobile"
-  ],
-  "network": {
-    "hosts": [
-      "127.0.0.1",
-      "registry.npmjs.org"
-    ]
-  }
+  ]
 }
