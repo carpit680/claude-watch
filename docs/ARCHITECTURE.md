@@ -52,6 +52,11 @@ watch                         relay                              Mac (bridge)
 - **Pushes:** the bridge sends `{type: "push", kind, payload}` over its WebSocket. The relay sends
   that to every confirmed watch's push tokens, with its own Apple key. Once any watch is paired
   through the relay, the bridge stops sending pushes directly.
+- **More than one Mac (app 1.1+):** the watch keeps one pairing per Mac, each with its own watch
+  id, key and relay account. It asks every Mac at once and merges the session lists, tagging each
+  session with its Mac's name. It remembers which Mac each session came from, so later calls for
+  that session go only to that Mac. A Mac that doesn't answer is reported, and the others still
+  show. Alerts work as before: each Mac's relay account pushes to the watch's tokens.
 
 ## Reading sessions
 
