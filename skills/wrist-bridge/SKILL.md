@@ -56,6 +56,10 @@ Tell the user:
 
 The code works once, for 10 minutes. If it expires, run `wrist-bridge pair` for a new one.
 
+To add another Mac to a watch that is already paired (app 1.1 or later), do steps 2 and 3 on that
+Mac, but on the watch go to Settings → **Pair another Mac**. Each Mac's sessions then show in one
+list.
+
 ## 4. Check it
 
 ```bash

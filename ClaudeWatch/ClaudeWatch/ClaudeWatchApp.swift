@@ -38,6 +38,7 @@ final class AppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCent
         #if DEBUG
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-demo") { Demo.isOn = true } // simulator screenshots
+        if Tour.isOn { Task { @MainActor in await Tour.shared.run() } } // simulator review video
         if let i = args.firstIndex(of: "-open"), i + 1 < args.count {
             Task { @MainActor in Router.shared.open = SessionRoute(id: args[i + 1], title: "Session") }
         }
@@ -46,7 +47,7 @@ final class AppDelegate: NSObject, WKApplicationDelegate, UNUserNotificationCent
         center.delegate = self
         center.setNotificationCategories(Alerts.categories)
         #if DEBUG
-        if ProcessInfo.processInfo.arguments.contains("-showPairing") || ProcessInfo.processInfo.arguments.contains("-demo") { return } // screenshots: no permission prompt
+        if ProcessInfo.processInfo.arguments.contains("-showPairing") || ProcessInfo.processInfo.arguments.contains("-demo") || Tour.isOn { return } // screenshots: no permission prompt
         #endif
         Task { @MainActor in
             let granted = (try? await center.requestAuthorization(options: [.alert, .sound])) ?? false
@@ -97,6 +98,8 @@ struct SessionsView: View {
     @State private var loaded = false
     @State private var path: [SessionRoute] = []
     @State private var showOlder = false
+    /// A new session's text, waiting for a choice of Mac when several are paired.
+    @State private var newText: String?
 
     private var current: [SessionSummary] { sessions.filter { $0.older != true } }
     private var older: [SessionSummary] { sessions.filter { $0.older == true } }
@@ -114,7 +117,11 @@ struct SessionsView: View {
                         .frame(maxWidth: .infinity, minHeight: 62)
                         .background(Color.blue.opacity(0.35), in: RoundedRectangle(cornerRadius: 14))
                     } onSubmit: { text in
-                        Task { await startSession(text) }
+                        if Bridge.macChoices.isEmpty {
+                            Task { await startSession(text) }
+                        } else {
+                            newText = text
+                        }
                     }
                     .buttonStyle(.plain)
 
@@ -171,8 +178,19 @@ struct SessionsView: View {
                     .foregroundStyle(.secondary)
             }
             .navigationTitle("Sessions")
+            .tourHooks(back: { path = [] }, reload: { await refresh() }, start: { await startSession($0) },
+                       usage: { UsageView(usage: status?.usage) })
             .navigationDestination(for: SessionRoute.self) { route in
                 SessionView(route: route)
+            }
+            .confirmationDialog("Which Mac?", isPresented: Binding(get: { newText != nil }, set: { if !$0 { newText = nil } })) {
+                ForEach(Bridge.macChoices, id: \.id) { mac in
+                    Button(mac.name) {
+                        let text = newText ?? ""
+                        newText = nil
+                        Task { await startSession(text, on: mac.id) }
+                    }
+                }
             }
             .overlay {
                 if !loaded { ProgressView() }
@@ -205,8 +223,10 @@ struct SessionsView: View {
         // Both at once, so the usage bars arrive with the list instead of after it.
         async let fetchedStatus = try? Bridge.status()
         do {
-            sessions = try await Bridge.sessions()
-            error = nil
+            let fetched = try await Bridge.sessions()
+            sessions = fetched.sessions
+            // Some Macs answered: list theirs, and say which didn't.
+            error = fetched.problems.isEmpty ? nil : fetched.problems.joined(separator: "\n")
         } catch where error.isCancellation {
             // The app restarted its refresh (e.g. on becoming active); the next one shows the result.
         } catch {
@@ -216,11 +236,11 @@ struct SessionsView: View {
         loaded = true
     }
 
-    private func startSession(_ text: String) async {
+    private func startSession(_ text: String, on mac: String? = nil) async {
         let text = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
         do {
-            let started = try await Bridge.startSession(text)
+            let started = try await Bridge.startSession(text, on: mac)
             path.append(SessionRoute(id: started.id, title: started.title))
         } catch {
             self.error = error.localizedDescription
@@ -248,6 +268,13 @@ struct SessionRow: View {
                 }
                 .font(.caption2)
                 .foregroundStyle(.secondary)
+                // With several Macs: which one it is on.
+                if let mac = session.macName {
+                    Label(mac, systemImage: "laptopcomputer")
+                        .font(.caption2)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
             }
         }
         .padding(.vertical, 2)
@@ -356,9 +383,9 @@ struct SettingsView: View {
     @AppStorage("relayURL", store: Bridge.shared) private var relayURL = ""
     @AppStorage("baseURL", store: Bridge.shared) private var baseURL = ""
     @AppStorage("token", store: Bridge.shared) private var token = ""
-    @State private var pairing = Relay.pairing
+    @State private var macs = Relay.macs
     @State private var demo = Demo.isOn
-    @State private var confirmUnpair = false
+    @State private var unpairing: RelayPairing?
     @State private var confirmRotate = false
     @State private var note: String?
 
@@ -377,18 +404,21 @@ struct SettingsView: View {
                 }
             }
             Section {
-                if let pairing, pairing.confirmed {
-                    LabeledContent("Paired with", value: pairing.macName)
-                    Button("Unpair", role: .destructive) { confirmUnpair = true }
-                } else {
-                    NavigationLink("Pair with your Mac") { PairView() }
+                // Tap a Mac to unpair it.
+                ForEach(macs) { mac in
+                    Button { unpairing = mac } label: {
+                        Label(mac.macName, systemImage: "laptopcomputer")
+                    }
                 }
+                NavigationLink(macs.isEmpty ? "Pair with your Mac" : "Pair another Mac") { PairView() }
                 TextField(Relay.defaultURL.isEmpty ? "Relay https://…" : Relay.defaultURL, text: $relayURL)
                     .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .font(.footnote)
+            } header: {
+                Text(macs.count > 1 ? "Macs" : "Mac")
             } footer: {
-                Text("Pairing goes through the relay above, encrypted end to end between this watch and your Mac. Change it only if you run your own.")
+                Text("Tap a Mac to unpair it. Pairing goes through the relay above, encrypted end to end between this watch and each Mac. Change the relay only if you run your own.")
             }
 
             Section {
@@ -409,12 +439,14 @@ struct SettingsView: View {
             }
         }
         .navigationTitle("Settings")
-        .onAppear { pairing = Relay.pairing }
-        .confirmationDialog("Unpair from \(pairing?.macName ?? "your Mac")?", isPresented: $confirmUnpair) {
+        .onAppear { macs = Relay.macs }
+        .confirmationDialog("Unpair from \(unpairing?.macName ?? "this Mac")?",
+                            isPresented: Binding(get: { unpairing != nil }, set: { if !$0 { unpairing = nil } }),
+                            presenting: unpairing) { mac in
             Button("Unpair", role: .destructive) {
                 Task {
-                    await Relay.unpair()
-                    pairing = nil
+                    await Relay.unpair(mac.watchId)
+                    macs = Relay.macs
                     WidgetCenter.shared.reloadAllTimelines()
                 }
             }
@@ -444,6 +476,7 @@ struct PairView: View {
     @AppStorage("relayURL", store: Bridge.shared) private var relayURL = ""
     @State private var code = ""
     @State private var check: String?
+    @State private var joining: String?   // the new pairing's id, while waiting for the Mac
     @State private var working = false
     @State private var error: String?
     @State private var paired = false
@@ -494,11 +527,12 @@ struct PairView: View {
         }
         .navigationTitle("Pair")
         .toolbarTitleDisplayMode(.inline)
+        .tourTypeCode({ code.append($0) }, done: { await join() })
         .task(id: check) {
             // Wait for the person to confirm on the Mac.
-            guard check != nil else { return }
+            guard check != nil, let joining else { return }
             while !Task.isCancelled && !paired {
-                if let status = try? await Relay.status(), status.confirmed {
+                if let status = try? await Relay.status(joining), status.confirmed {
                     paired = true
                     WKInterfaceDevice.current().play(.success)
                     await Bridge.reregisterDevices()
@@ -528,7 +562,9 @@ struct PairView: View {
         defer { working = false }
         error = nil
         do {
-            check = try await Relay.join(code: code, relayURL: relay.trimmingCharacters(in: .whitespaces))
+            let joined = try await Relay.join(code: code, relayURL: relay.trimmingCharacters(in: .whitespaces))
+            joining = joined.watchId
+            check = joined.check
         } catch {
             code = ""
             self.error = error.localizedDescription

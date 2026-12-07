@@ -130,6 +130,7 @@ struct SessionView: View {
             .defaultScrollAnchor(.bottom)
             .onChange(of: detail?.turns) { old, _ in showLatest(proxy, animated: old != nil) }
             .onChange(of: running) { _, _ in showLatest(proxy, animated: true) }
+            .tourPick(proxy) { option in Task { await send(option) } }
         }
         }
         .navigationTitle(detail?.project ?? "Session")

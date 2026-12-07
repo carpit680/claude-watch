@@ -11,6 +11,8 @@ struct SessionSummary: Codable, Identifiable, Hashable {
     let needsYou: Bool?
     /// Archived, deleted, or old: not in the desktop app's list. Shown behind "Show older".
     let older: Bool?
+    /// Which paired Mac the session is on, filled in by the watch (nil with one Mac).
+    var macName: String? = nil
 }
 
 struct Turn: Codable, Hashable {
@@ -137,34 +139,147 @@ enum Bridge {
         return (value?.isEmpty ?? true) ? nil : value
     }
 
-    static func sessions() async throws -> [SessionSummary] {
-        let list: SessionList = try await request("GET", "/sessions")
-        return list.sessions
+    // MARK: Several Macs
+
+    /// The paired Macs to ask, or a single nil for demo mode and the direct connection.
+    private static var targets: [RelayPairing?] {
+        Demo.isOn || !Relay.isPaired ? [nil] : Relay.macs
+    }
+
+    /// Asks every Mac at once. Throws only when none answered; otherwise returns what arrived,
+    /// plus a line for each Mac that didn't.
+    private static func fromEachMac<T: Sendable>(_ ask: @escaping @Sendable (RelayPairing?) async throws -> T) async throws -> (answers: [(mac: RelayPairing?, value: T)], problems: [String]) {
+        let macs = targets
+        var results = [Result<T, Error>?](repeating: nil, count: macs.count)
+        await withTaskGroup(of: (Int, Result<T, Error>).self) { group in
+            for (i, mac) in macs.enumerated() {
+                group.addTask {
+                    do { return (i, .success(try await ask(mac))) } catch { return (i, .failure(error)) }
+                }
+            }
+            for await (i, result) in group { results[i] = result }
+        }
+        var answers: [(RelayPairing?, T)] = []
+        var problems: [String] = []
+        var firstError: Error?
+        for (mac, result) in zip(macs, results) {
+            switch result {
+            case .success(let value)?: answers.append((mac, value))
+            case .failure(let error)?:
+                if error.isCancellation { throw error }
+                firstError = firstError ?? error
+                problems.append(macs.count > 1 ? named(error.localizedDescription, mac?.macName ?? "A Mac") : error.localizedDescription)
+            case nil: break
+            }
+        }
+        if answers.isEmpty, let firstError {
+            if macs.count > 1 { throw BridgeError(message: problems.joined(separator: "\n")) }
+            throw firstError
+        }
+        return (answers, problems)
+    }
+
+    /// "Your Mac isn't connected…" becomes "Studio isn't connected…", so it says which Mac.
+    private static func named(_ message: String, _ macName: String) -> String {
+        message.hasPrefix("Your Mac ") ? macName + message.dropFirst("Your Mac".count) : "\(macName): \(message)"
+    }
+
+    /// Which Mac each session is on, so opening, answering and alerts reach the right one.
+    private static var sessionMacs: [String: String] {
+        get { (shared.dictionary(forKey: "sessionMacs") as? [String: String]) ?? [:] }
+        set { shared.set(newValue, forKey: "sessionMacs") }
+    }
+
+    private static func remember(_ ids: [String], on mac: RelayPairing?) {
+        guard let mac, Relay.macs.count > 1 else { return }
+        var map = sessionMacs
+        for id in ids { map[id] = mac.watchId }
+        let paired = Set(Relay.macs.map(\.watchId))
+        sessionMacs = map.filter { paired.contains($0.value) }
+    }
+
+    /// The Mac a session is on: remembered from the list, else found by asking each Mac.
+    private static func mac(for sessionID: String) async throws -> RelayPairing? {
+        let macs = targets
+        guard macs.count > 1 else { return macs.first ?? nil }
+        if let known = sessionMacs[sessionID], let mac = Relay.macs.first(where: { $0.watchId == known }) { return mac }
+        for case let mac? in macs {
+            if (try? await request("GET", "/sessions/\(sessionID)", on: mac) as SessionDetail) != nil {
+                remember([sessionID], on: mac)
+                return mac
+            }
+        }
+        throw BridgeError(message: "None of your Macs has this session. It may be asleep.")
+    }
+
+    /// Paired Macs by name, for choosing where a new session starts. Empty with one Mac or none.
+    static var macChoices: [(id: String, name: String)] {
+        let macs = Relay.macs
+        return macs.count > 1 && !Demo.isOn ? macs.map { ($0.watchId, $0.macName) } : []
+    }
+
+    // MARK: Sessions
+
+    /// Every Mac's sessions, newest first, and a line for each Mac that couldn't be reached.
+    static func sessions() async throws -> (sessions: [SessionSummary], problems: [String]) {
+        let several = targets.count > 1
+        let (answers, problems) = try await fromEachMac { mac in
+            let list: SessionList = try await request("GET", "/sessions", on: mac)
+            return list.sessions
+        }
+        var all: [SessionSummary] = []
+        for (mac, list) in answers {
+            remember(list.map(\.id), on: mac)
+            all += list.map { session in
+                var s = session
+                if several { s.macName = mac?.macName }
+                return s
+            }
+        }
+        if several { all.sort { $0.updatedAt > $1.updatedAt } }
+        return (all, problems)
     }
 
     static func session(_ id: String) async throws -> SessionDetail {
-        try await request("GET", "/sessions/\(id)")
+        try await request("GET", "/sessions/\(id)", on: try await mac(for: id))
     }
 
     /// Returns the session that will answer: a watch copy when the original is open on the Mac.
     static func send(_ text: String, to id: String) async throws -> String {
-        let started: Started = try await request("POST", "/sessions/\(id)/message", text: text)
+        let mac = try await mac(for: id)
+        let started: Started = try await request("POST", "/sessions/\(id)/message", body: ["text": text], on: mac)
+        remember([started.id], on: mac)
         return started.id
     }
 
-    /// Starts a new session, or, for "Tell <session> …", messages that session instead.
-    static func startSession(_ text: String) async throws -> (id: String, title: String) {
-        let started: Started = try await request("POST", "/sessions", text: text)
+    /// Starts a new session on the given Mac (the only one, if nil), or, for "Tell <session> …",
+    /// messages that session instead.
+    static func startSession(_ text: String, on macID: String? = nil) async throws -> (id: String, title: String) {
+        let mac = macID.flatMap(Relay.pairing) ?? targets.first ?? nil
+        let started: Started = try await request("POST", "/sessions", body: ["text": text], on: mac)
+        remember([started.id], on: mac)
         return (started.id, started.title ?? text)
     }
 
     static func stop(_ id: String) async throws {
-        let _: Started = try await request("POST", "/sessions/\(id)/stop")
+        let _: Started = try await request("POST", "/sessions/\(id)/stop", body: nil, on: try await mac(for: id))
     }
 
-    /// The watch face's numbers. Also remembered, so a short gap shows the last known state.
+    /// The watch face's numbers, added up over every Mac. Also remembered, so a short gap shows
+    /// the last known state.
     static func status() async throws -> BridgeStatus {
-        let status: BridgeStatus = try await request("GET", "/status")
+        let (answers, _) = try await fromEachMac { mac in
+            try await request("GET", "/status", on: mac) as BridgeStatus
+        }
+        let all = answers.map(\.value)
+        let status = all.count == 1 ? all[0] : BridgeStatus(
+            needsYou: all.reduce(0) { $0 + $1.needsYou },
+            working: all.reduce(0) { $0 + $1.working },
+            idle: all.reduce(0) { $0 + $1.idle },
+            top: all.first { $0.needsYou > 0 && $0.top != nil }?.top ?? all.lazy.compactMap(\.top).first,
+            // Each Mac may use its own Claude account: show the one closest to its limit.
+            usage: all.compactMap(\.usage).max { ($0.headline?.used ?? 0) < ($1.headline?.used ?? 0) }
+        )
         if let data = try? JSONEncoder().encode(status) {
             shared.set(data, forKey: "lastStatus")
             shared.set(Date.now.timeIntervalSince1970, forKey: "lastStatusAt")
@@ -217,16 +332,19 @@ enum Bridge {
         #endif
     }
 
-    private static func request<T: Decodable>(_ method: String, _ path: String, text: String? = nil) async throws -> T {
-        try await request(method, path, body: text.map { ["text": $0] })
+    private static func request<T: Decodable>(_ method: String, _ path: String, on mac: RelayPairing?) async throws -> T {
+        try await request(method, path, body: nil, on: mac)
     }
 
-    private static func request<T: Decodable>(_ method: String, _ path: String, body: [String: Any]?) async throws -> T {
+    /// One request to a Mac's bridge: through the relay to `mac`, or demo mode or the direct
+    /// connection when it is nil.
+    private static func request<T: Decodable>(_ method: String, _ path: String, body: [String: Any]?, on mac: RelayPairing? = nil) async throws -> T {
         if Demo.isOn {
             return try JSONDecoder().decode(T.self, from: Demo.answer(method, path, body: body))
         }
         if Relay.isPaired {
-            let (status, data) = try await Relay.call(method, path, body: body)
+            guard let mac = mac ?? Relay.macs.first else { throw BridgeError(message: "Pair with your Mac in Settings.") }
+            let (status, data) = try await Relay.call(mac, method, path, body: body)
             guard (200..<300).contains(status) else {
                 throw BridgeError(message: (try? JSONDecoder().decode(Failure.self, from: data))?.error ?? "Your Mac returned \(status)")
             }

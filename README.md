@@ -62,6 +62,10 @@ Apple Watch app ──HTTPS──▶ relay (Cloudflare Worker) ◀──WebSocke
 
 Optionally, add the **Sessions** or **Usage** complication to a watch face.
 
+**More than one Mac** (app 1.1 or later): run the same steps on the other Mac, and on the watch go
+to Settings → **Pair another Mac**. The list then shows every Mac's sessions, each with its Mac's
+name, and **New** asks which Mac to start on. Tap a Mac in Settings to unpair it.
+
 Later: `wrist-bridge status`, `wrist-bridge pair`, `wrist-bridge unpair`, and
 `wrist-bridge uninstall`.
 

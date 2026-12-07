@@ -1,8 +1,8 @@
 import CryptoKit
 import Foundation
 
-/// This watch's pairing with a Mac through the relay.
-struct RelayPairing: Codable {
+/// This watch's pairing with one Mac through the relay. A watch can be paired with several Macs.
+struct RelayPairing: Codable, Hashable, Identifiable {
     let url: String
     let watchId: String
     let watchSecret: String
@@ -10,6 +10,8 @@ struct RelayPairing: Codable {
     let macName: String
     let privateKey: String     // this watch's X25519 key, base64
     var confirmed: Bool
+
+    var id: String { watchId }
 }
 
 /// Reaches the Mac through the relay: no tunnel or domain needed. Requests and answers are
@@ -23,21 +25,35 @@ enum Relay {
         return host.isEmpty || host.hasPrefix("$(") ? "" : "https://\(host)"
     }
 
-    static var pairing: RelayPairing? {
+    /// Every pairing, including one still waiting for the Mac to confirm it.
+    static var pairings: [RelayPairing] {
         get {
-            guard let data = Bridge.shared.data(forKey: "relayPairing") else { return nil }
-            return try? JSONDecoder().decode(RelayPairing.self, from: data)
+            if let data = Bridge.shared.data(forKey: "relayPairings") {
+                return (try? JSONDecoder().decode([RelayPairing].self, from: data)) ?? []
+            }
+            // Versions before multi-Mac support kept a single pairing.
+            if let data = Bridge.shared.data(forKey: "relayPairing"),
+               let single = try? JSONDecoder().decode(RelayPairing.self, from: data) {
+                return [single]
+            }
+            return []
         }
         set {
-            if let newValue, let data = try? JSONEncoder().encode(newValue) {
-                Bridge.shared.set(data, forKey: "relayPairing")
-            } else {
+            if let data = try? JSONEncoder().encode(newValue) {
+                Bridge.shared.set(data, forKey: "relayPairings")
                 Bridge.shared.removeObject(forKey: "relayPairing")
             }
         }
     }
 
-    static var isPaired: Bool { pairing?.confirmed == true }
+    /// The Macs this watch talks to: confirmed pairings, in the order they were paired.
+    static var macs: [RelayPairing] { pairings.filter(\.confirmed) }
+
+    static var isPaired: Bool { !macs.isEmpty }
+
+    static func pairing(_ watchId: String) -> RelayPairing? {
+        pairings.first { $0.watchId == watchId }
+    }
 
     // MARK: Pairing
 
@@ -45,33 +61,38 @@ enum Relay {
     private struct Status: Codable { let confirmed: Bool; let online: Bool }
     private struct Failure: Codable { let error: String }
 
-    /// Uses the code shown on the Mac. Returns the check number to compare with the Mac's.
-    static func join(code: String, relayURL: String) async throws -> String {
+    /// Uses the code shown on a Mac. Returns the new pairing's id, and the check number to compare
+    /// with the Mac's. Macs already paired stay paired.
+    static func join(code: String, relayURL: String) async throws -> (watchId: String, check: String) {
+        // A pairing that was never confirmed is a dropped attempt: forget it first.
+        for stale in pairings where !stale.confirmed { await unpair(stale.watchId) }
         let key = Curve25519.KeyAgreement.PrivateKey()
         let pk = key.publicKey.rawRepresentation.base64URL
         let joined: Joined = try await send("POST", relayURL + "/v1/join", body: ["code": code, "pk": pk, "name": watchName], auth: nil)
-        pairing = RelayPairing(url: relayURL, watchId: joined.watchId, watchSecret: joined.watchSecret,
-                               macPublicKey: joined.macPk, macName: joined.macName,
-                               privateKey: key.rawRepresentation.base64EncodedString(), confirmed: false)
-        return try checkNumber(macPublicKey: joined.macPk, watchPublicKey: pk)
+        pairings.append(RelayPairing(url: relayURL, watchId: joined.watchId, watchSecret: joined.watchSecret,
+                                     macPublicKey: joined.macPk, macName: joined.macName,
+                                     privateKey: key.rawRepresentation.base64EncodedString(), confirmed: false))
+        return (joined.watchId, try checkNumber(macPublicKey: joined.macPk, watchPublicKey: pk))
     }
 
-    /// Whether the Mac confirmed the pairing yet, and whether it is connected right now.
-    static func status() async throws -> (confirmed: Bool, online: Bool) {
-        guard var current = pairing else { throw BridgeError(message: "Not paired") }
+    /// Whether the Mac confirmed this pairing yet, and whether it is connected right now.
+    static func status(_ watchId: String) async throws -> (confirmed: Bool, online: Bool) {
+        guard let current = pairing(watchId) else { throw BridgeError(message: "Not paired") }
         let status: Status = try await send("GET", current.url + "/v1/watch/status", body: nil, auth: auth(current))
         if status.confirmed && !current.confirmed {
-            current.confirmed = true
-            pairing = current
+            // Pairing a Mac again replaces its old pairing.
+            var all = pairings.filter { $0.watchId == watchId || $0.macPublicKey != current.macPublicKey }
+            if let i = all.firstIndex(where: { $0.watchId == watchId }) { all[i].confirmed = true }
+            pairings = all
         }
         return (status.confirmed, status.online)
     }
 
-    static func unpair() async {
-        if let current = pairing {
+    static func unpair(_ watchId: String) async {
+        if let current = pairing(watchId) {
             let _: [String: Bool]? = try? await send("DELETE", current.url + "/v1/watch", body: nil, auth: auth(current))
         }
-        pairing = nil
+        pairings.removeAll { $0.watchId == watchId }
     }
 
     /// Six digits from both public keys. The Mac shows the same ones when nothing is in between.
@@ -87,9 +108,8 @@ enum Relay {
 
     // MARK: Talking to the Mac
 
-    /// One API request to the bridge on the Mac, sealed for it alone.
-    static func call(_ method: String, _ path: String, body: [String: Any]?) async throws -> (status: Int, body: Data) {
-        guard let current = pairing, current.confirmed else { throw BridgeError(message: "Pair with your Mac in Settings.") }
+    /// One API request to the bridge on one Mac, sealed for it alone.
+    static func call(_ current: RelayPairing, _ method: String, _ path: String, body: [String: Any]?) async throws -> (status: Int, body: Data) {
         let key = try sharedKey(current)
         var request: [String: Any] = ["method": method, "path": path]
         if let body { request["body"] = body }
@@ -109,11 +129,18 @@ enum Relay {
         return (status, bodyData)
     }
 
-    /// Where the relay should send this watch's notifications.
+    /// Where the relay should send this watch's notifications, from every paired Mac.
     static func registerDevice(_ token: String, sandbox: Bool, kind: String) async throws {
-        guard let current = pairing, current.confirmed else { return }
-        let _: [String: Bool] = try await send("POST", current.url + "/v1/watch/devices",
-                                               body: ["token": token, "sandbox": sandbox, "kind": kind], auth: auth(current))
+        var failure: Error?
+        for current in macs {
+            do {
+                let _: [String: Bool] = try await send("POST", current.url + "/v1/watch/devices",
+                                                       body: ["token": token, "sandbox": sandbox, "kind": kind], auth: auth(current))
+            } catch {
+                failure = error
+            }
+        }
+        if let failure { throw failure }
     }
 
     // MARK: Plumbing

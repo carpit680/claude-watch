@@ -81,6 +81,9 @@ Start `wrist-bridge pair` in a terminal the user can see. It prints a 6-digit co
 2. The watch then shows a check number. If the Mac asks about the same number, type `y` in the
    terminal and press Return.
 
+If the watch is already paired with another Mac, tell the user to use Settings → **Pair another
+Mac** on the watch instead. Both Macs stay paired and their sessions show in one list.
+
 The code expires after 10 minutes. If it does, run `pair` again. Check the result:
 
 ```bash
