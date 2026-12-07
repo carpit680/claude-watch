@@ -90,6 +90,15 @@ The plugin adds:
 - `/wrist-bridge:status`: checks the bridge and fixes what's wrong.
 - A skill, so Claude can set up, check or fix Wrist Bridge when you ask it to.
 
+Things to ask Claude once it's installed:
+
+- *"Set up Wrist Bridge so I can see my Claude Code sessions on my Apple Watch."* Claude installs
+  the bridge, signs it in if needed, and walks you through pairing.
+- *"Pair my watch with this Mac too."* Claude starts pairing and tells you the code to enter under
+  Settings → Pair another Mac.
+- *"My watch says my Mac isn't connected. Fix it."* Claude checks the bridge, relay, sign-in and
+  pairing, and fixes what's wrong.
+
 Prefer just the skill? Copy [SKILL.md](plugin/skills/wrist-bridge/SKILL.md) into
 `~/.claude/skills/wrist-bridge/`:
 

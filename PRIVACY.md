@@ -1,6 +1,7 @@
 # Privacy policy
 
-*Wrist Bridge* (this project's Apple Watch app) and its relay service. Last updated November 23, 2026.
+*Wrist Bridge* (this project's Apple Watch app), its relay service, its Mac companion and its Claude
+Code plugin. Last updated December 7, 2026.
 
 Wrist Bridge lets you use the Claude Code sessions on your own Mac from your Apple Watch. It's
 built so that your work stays between your watch and your Mac.
@@ -34,6 +35,10 @@ policies. Cloudflare may keep standard request logs, such as IP addresses, for s
 - **The Mac companion:** the bridge runs on your Mac. It reads your Claude Code sessions there,
   and keeps its settings in `~/.claude-watch`.
 - **The watch app:** it keeps its pairing key and settings on the watch.
+- **The Claude Code plugin:** it is instructions only: a skill and three commands, with no code,
+  hooks or servers of its own. It collects nothing and sends nothing. When you ask, Claude follows
+  it to run `npx wrist-bridge`, which downloads the Mac companion from the npm registry and runs
+  it on your Mac. From then on, the Mac companion and relay sections above apply.
 
 ## Demo mode
 
