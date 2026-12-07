@@ -119,7 +119,13 @@ Ask the user to edit their watch face and add the **Sessions** and/or **Usage** 
   - The project uses folder references, so new files are picked up automatically.
 - **Signing and relay settings:** these come from `ClaudeWatch/Base.xcconfig`, overridden by
   `Local.xcconfig`. Don't put team IDs or bundle IDs in `project.pbxproj`.
-- **Skill:** `skills/wrist-bridge/SKILL.md` is a standalone copy of these setup steps for people
-  without a clone. Keep it in step with this file and the bridge's commands.
+- **Plugin:** `plugin/` is the Claude Code plugin, and `.claude-plugin/marketplace.json` lists it.
+  - `plugin/skills/wrist-bridge/SKILL.md` is a standalone copy of these setup steps for people
+    without a clone. Keep it in step with this file and the bridge's commands.
+  - `plugin/commands/` has the slash commands. `plugin/hooks/check-bridge.sh` warns at session
+    start when the bridge is down.
+  - Bump `version` in `plugin/.claude-plugin/plugin.json` on every change, or users won't get it.
+  - Check with `claude plugin validate --strict .` and
+    `claude plugin validate --strict --profile directory plugin`.
 - **More:** architecture, the HTTP API and the relay protocol are in
   [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

@@ -72,14 +72,32 @@ Later: `wrist-bridge status`, `wrist-bridge pair`, `wrist-bridge unpair`, and
 **Using Claude Code?** Open this folder in Claude Code and say *"set this up for me"*.
 [AGENTS.md](AGENTS.md) has the steps for agents.
 
-Or install the [Wrist Bridge skill](skills/wrist-bridge/SKILL.md), so any Claude Code session can
-set it up, check it or fix it, without a copy of this repository:
+### Claude Code plugin
 
-```bash
-mkdir -p ~/.claude/skills/wrist-bridge && curl -fsSL https://raw.githubusercontent.com/carpit680/claude-watch/main/skills/wrist-bridge/SKILL.md -o ~/.claude/skills/wrist-bridge/SKILL.md
+Install the Wrist Bridge plugin from inside Claude Code (2.1.275 or later):
+
+```
+/plugin install wrist-bridge --marketplace carpit680/claude-watch
 ```
 
-Then ask Claude to *"set up Wrist Bridge"*.
+On older versions, run `/plugin marketplace add carpit680/claude-watch`, then
+`/plugin install wrist-bridge@claude-watch`.
+
+The plugin adds:
+
+- `/wrist-bridge:setup`: installs the bridge and pairs your watch.
+- `/wrist-bridge:pair`: pairs a watch, or adds this Mac to a paired one.
+- `/wrist-bridge:status`: checks the bridge and fixes what's wrong.
+- A skill, so Claude can set up, check or fix Wrist Bridge when you ask it to.
+- A check at session start that warns you when the bridge is down or off the relay. It says
+  nothing when all is well.
+
+Prefer just the skill? Copy [SKILL.md](plugin/skills/wrist-bridge/SKILL.md) into
+`~/.claude/skills/wrist-bridge/`:
+
+```bash
+mkdir -p ~/.claude/skills/wrist-bridge && curl -fsSL https://raw.githubusercontent.com/carpit680/claude-watch/main/plugin/skills/wrist-bridge/SKILL.md -o ~/.claude/skills/wrist-bridge/SKILL.md
+```
 
 ## Using it
 

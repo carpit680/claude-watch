@@ -1,0 +1,16 @@
+{
+  "name": "claude-watch",
+  "owner": { "name": "carpit680", "url": "https://github.com/carpit680" },
+  "metadata": {
+    "description": "Wrist Bridge: your Claude Code sessions on your Apple Watch."
+  },
+  "plugins": [
+    {
+      "name": "wrist-bridge",
+      "source": "./plugin",
+      "description": "See, answer and start your Mac's Claude Code sessions from an Apple Watch.",
+      "category": "productivity",
+      "homepage": "https://carpit680.github.io/claude-watch/"
+    }
+  ]
+}
