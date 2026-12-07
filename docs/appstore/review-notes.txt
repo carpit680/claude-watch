@@ -1,0 +1,35 @@
+HOW TO REVIEW WITHOUT A MAC: DEMO MODE
+Open the app, tap "Pair with your Mac", and enter the code 000000. The app then shows sample sessions, so every screen can be reviewed without installing anything. Nothing leaves the watch in demo mode. To leave it, open Settings at the bottom of the list and tap "Leave the demo".
+
+The attached screen recording starts at app launch and shows: pairing with the demo code, the session list, opening a session that is waiting on a question, answering it with a button, starting a new session, a session busy on the Mac, the usage screen, and Settings.
+
+1. PURPOSE AND AUDIENCE
+Wrist Bridge is a companion for software developers who use Claude Code, Anthropic's coding assistant, on their own Mac. Claude Code sessions often run for a long time and stop to ask the developer a question. Wrist Bridge shows those sessions on the Apple Watch, alerts the developer when one needs them, and lets them answer, send a new instruction, or read the latest reply, without going back to the Mac. Watch face complications show how many sessions are busy or waiting, and how much of the user's Claude usage limit is spent.
+
+2. SETUP AND MAIN FEATURES
+Full use needs the free, open-source Mac companion (the "bridge"):
+- On a Mac with Claude Code and Node.js 22+, run: npx wrist-bridge setup
+- It shows a 6-digit code. On the watch, tap "Pair with your Mac", enter the code, and confirm that the check number shown on the watch matches the one on the Mac.
+Main features after pairing:
+- Session list: a colored bar shows each session's state (orange needs you, green busy, blue open on the Mac, gray idle).
+- Session screen: latest messages; reply by dictation; suggested answers appear as buttons; the speaker button reads the reply aloud.
+- New session: start a new Claude Code session from the watch.
+- Alerts: a notification when a session asks a question or finishes a long task; its answers are buttons on the alert.
+- Usage: current session and weekly usage limits.
+- Complications: "Sessions" and "Usage".
+There are no accounts, logins, user-generated content shared with others, purchases or paid features in the app. No login credentials are needed; demo mode covers review.
+
+3. EXTERNAL SERVICES
+- Claude Code (Anthropic): runs on the user's own Mac under the user's own Claude account. The watch never talks to Anthropic directly; the Mac companion does.
+- Relay on Cloudflare Workers (run by the developer): passes encrypted messages between the watch and the paired Mac, and sends alerts. Requests and replies are end-to-end encrypted (X25519, ChaCha20-Poly1305); the relay cannot read them.
+- Apple Push Notification service: delivers alerts and complication updates.
+No analytics, advertising or tracking services are used.
+
+4. REGIONAL DIFFERENCES
+The app works the same in every region where it is available. It is not offered in China mainland.
+
+5. REGULATED INDUSTRY / THIRD-PARTY MATERIAL
+Not applicable. The app does not operate in a regulated industry and contains no third-party content. It is an independent, open-source project, not made by or affiliated with Anthropic; "Claude" and "Claude Code" are used only to describe what the app works with.
+
+Source code and documentation: https://github.com/carpit680/claude-watch
+Privacy policy: https://github.com/carpit680/claude-watch/blob/main/PRIVACY.md
