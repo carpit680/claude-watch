@@ -49,6 +49,11 @@ const DONE_MIN_MS = Number(process.env.BRIDGE_DONE_MIN_SECONDS || 45) * 1000; //
 const PORT = Number(process.env.BRIDGE_PORT || 8787);
 const PERMISSION_MODE = process.env.BRIDGE_PERMISSION_MODE || '';
 const NEW_CWD = process.env.BRIDGE_NEW_CWD || path.join(CONF_DIR, 'workspace');
+const ATTACHMENTS_DIR = path.join(CONF_DIR, 'attachments'); // photos and files sent with a message
+const ATTACHMENTS_KEPT_MS = 7 * 24 * 60 * 60 * 1000;
+const MOST_ATTACHMENTS = 6;
+const MOST_ATTACHMENT_BYTES = 2 * 1024 * 1024; // all of a message's attachments together: larger ones didn't reach the Mac through the relay
+const MAX_BODY = 4 * 1024 * 1024; // a message with its attachments, base64
 const JOB_TIMEOUT_MS = 20 * 60 * 1000;
 const ACTIVE_WINDOW_MS = 20 * 1000; // transcript touched this recently = busy on the Mac
 // How a message to a session that is open on the Mac is handled:
@@ -957,7 +962,7 @@ function readBody(req) {
     let data = '';
     req.on('data', (d) => {
       data += d;
-      if (data.length > 16 * 1024) { reject(new Error('Body too large')); req.destroy(); }
+      if (data.length > MAX_BODY) { reject(new Error('Body too large')); req.destroy(); }
     });
     req.on('end', () => {
       try { resolve(data ? JSON.parse(data) : {}); } catch { reject(new Error('Invalid JSON')); }
@@ -993,6 +998,47 @@ function detail(id) {
 }
 
 // Sends a watch message to an existing session. Returns [status, body] for the HTTP answer.
+// Photos and files sent with a message: saved in a folder of their own on this Mac, and named in
+// the message by path so the session can open them. Returns the text to send, or throws.
+function withAttachments(text, attachments) {
+  if (attachments === undefined || attachments === null) return text;
+  if (!Array.isArray(attachments) || attachments.length > MOST_ATTACHMENTS) throw new Error(`Up to ${MOST_ATTACHMENTS} attachments`);
+  const files = attachments.map((a, i) => {
+    const data = Buffer.from(String(a?.data || ''), 'base64');
+    if (!data.length) throw new Error('An attachment is empty');
+    // Only the name's last part, without anything that could climb out of the folder.
+    const name = path.basename(String(a?.name || `attachment-${i + 1}`)).replace(/[^\w.\- ]+/g, '_').replace(/^\.+/, '').slice(0, 100) || `attachment-${i + 1}`;
+    return { name, data };
+  });
+  if (files.reduce((n, f) => n + f.data.length, 0) > MOST_ATTACHMENT_BYTES) throw new Error('Attachments are over 2 MB together');
+  if (!files.length) return text;
+  forgetOldAttachments();
+  const dir = path.join(ATTACHMENTS_DIR, `${new Date().toISOString().slice(0, 10)}-${crypto.randomUUID().slice(0, 8)}`);
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const used = new Set();
+  const paths = files.map(({ name, data }) => {
+    let unique = name;
+    for (let n = 2; used.has(unique); n++) unique = name.replace(/(\.[^.]*)?$/, ` ${n}$1`);
+    used.add(unique);
+    const file = path.join(dir, unique);
+    fs.writeFileSync(file, data, { mode: 0o600 });
+    return file;
+  });
+  const list = paths.map((p) => `- ${p}`).join('\n');
+  return `${text || 'See the attached files.'}\n\nAttached (open each with the Read tool):\n${list}`;
+}
+
+function forgetOldAttachments() {
+  let names = [];
+  try { names = fs.readdirSync(ATTACHMENTS_DIR); } catch { return; }
+  for (const name of names) {
+    const dir = path.join(ATTACHMENTS_DIR, name);
+    try {
+      if (Date.now() - fs.statSync(dir).mtimeMs > ATTACHMENTS_KEPT_MS) fs.rmSync(dir, { recursive: true, force: true });
+    } catch {}
+  }
+}
+
 function deliver(id, text) {
   const file = findSessionFile(id);
   if (!file) return [404, { error: 'No such session' }];
@@ -1144,8 +1190,9 @@ async function api(method, pathname, body, { viaRelay = false } = {}) {
   }
 
   if (method === 'POST' && !id) {
-    const text = String(body.text || '').trim();
-    if (!text) return [400, { error: 'Empty message' }];
+    let text = String(body.text || '').trim();
+    if (!text && !body.attachments?.length) return [400, { error: 'Empty message' }];
+    try { text = withAttachments(text, body.attachments); } catch (err) { return [400, { error: err.message }]; }
     // "Tell <session> …" goes to that session instead of starting a new one.
     const routed = routeSpoken(text);
     if (routed) {
@@ -1160,8 +1207,9 @@ async function api(method, pathname, body, { viaRelay = false } = {}) {
   }
 
   if (method === 'POST' && action === 'message') {
-    const text = String(body.text || '').trim();
-    if (!text) return [400, { error: 'Empty message' }];
+    let text = String(body.text || '').trim();
+    if (!text && !body.attachments?.length) return [400, { error: 'Empty message' }];
+    try { text = withAttachments(text, body.attachments); } catch (err) { return [400, { error: err.message }]; }
     return deliver(id, text);
   }
 

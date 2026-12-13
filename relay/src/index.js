@@ -13,6 +13,7 @@ const MAC_ID = /^[0-9a-f]{32}$/;
 const CODE_TTL_MS = 10 * 60 * 1000;
 const RPC_TIMEOUT_MS = 25 * 1000;
 const MAX_BODY = 64 * 1024;
+const MAX_RPC_BODY = 4 * 1024 * 1024; // a message with photos or files, sealed, for the Mac
 
 // ---------- helpers ----------
 
@@ -56,9 +57,9 @@ function bearer(req) {
   return (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
 }
 
-async function body(req) {
+async function body(req, most = MAX_BODY) {
   const text = await req.text();
-  if (text.length > MAX_BODY) throw new Error('Body too large');
+  if (text.length > most) throw new Error('Body too large');
   return text ? JSON.parse(text) : {};
 }
 
@@ -340,7 +341,7 @@ export class MacHub extends DurableObject {
 
     // An encrypted request for the Mac, and its encrypted answer.
     if (path === '/rpc' && req.method === 'POST') {
-      const { box } = await body(req);
+      const { box } = await body(req, MAX_RPC_BODY);
       if (typeof box !== 'string') return fail(400, 'Missing box');
       const ws = this.macSocket();
       if (!ws) return fail(503, 'mac-offline');
