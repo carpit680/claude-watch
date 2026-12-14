@@ -111,7 +111,12 @@ enum Relay {
     /// One API request to the bridge on one Mac, sealed for it alone.
     static func call(_ current: RelayPairing, _ method: String, _ path: String, body: [String: Any]?) async throws -> (status: Int, body: Data) {
         let key = try sharedKey(current)
-        var request: [String: Any] = ["method": method, "path": path]
+        // An id and the time it was sealed: the Mac refuses a request it has seen or that is
+        // stale, so a box copied off the relay can't be played back, and its reply carries the id.
+        let id = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+        var request: [String: Any] = [
+            "method": method, "path": path, "id": id, "at": Int(Date().timeIntervalSince1970 * 1000),
+        ]
         if let body { request["body"] = body }
         let sealed = try ChaChaPoly.seal(JSONSerialization.data(withJSONObject: request), using: key,
                                          authenticating: Data(current.watchId.utf8)).combined
@@ -123,6 +128,9 @@ enum Relay {
         let opened = try ChaChaPoly.open(ChaChaPoly.SealedBox(combined: data), using: key, authenticating: Data(current.watchId.utf8))
         guard let answer = try JSONSerialization.jsonObject(with: opened) as? [String: Any] else {
             throw BridgeError(message: "Unreadable answer from your Mac")
+        }
+        guard answer["id"] as? String == id else {
+            throw BridgeError(message: "Your Mac answered a different request. Update its bridge.")
         }
         let status = answer["status"] as? Int ?? 500
         let bodyData = try JSONSerialization.data(withJSONObject: answer["body"] ?? [:])

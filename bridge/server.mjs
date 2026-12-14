@@ -798,6 +798,23 @@ const relay = { socket: null, ready: false, backoff: 1000, keys: new Map(), hear
 // networks), may never fire `close` on its own. After this long it is dropped and redialled.
 const RELAY_SILENCE_MS = 45 * 1000;
 
+// Each sealed request carries an id of its own and the time it was sealed. One seen before, or
+// sealed more than a couple of minutes ago, is refused: a box copied off the relay can't be
+// played back to run its prompt again. Ids are kept just long enough to outlast that window.
+const FRESH_MS = 2 * 60 * 1000;
+const seenRequests = new Map(); // id -> when it was handled
+
+function freshRequest(request, now = Date.now()) {
+  for (const [id, at] of seenRequests) if (now - at > 2 * FRESH_MS) seenRequests.delete(id);
+  const id = typeof request.id === 'string' ? request.id : '';
+  const at = Number(request.at);
+  if (!/^[0-9a-f]{32}$/.test(id) || !Number.isFinite(at)) throw new Error('This app is out of date: update it to talk to this Mac');
+  if (Math.abs(now - at) > FRESH_MS) throw new Error('This request is too old, or a clock is wrong');
+  if (seenRequests.has(id)) throw new Error('This request was already handled');
+  seenRequests.set(id, now);
+  return id;
+}
+
 function keyFor(cfg, watchId) {
   const pairing = loadJson(PAIRINGS_FILE, {})[watchId];
   if (!pairing) return null;
@@ -843,13 +860,15 @@ async function onRelayMessage(cfg, ws, data) {
   if (msg.type !== 'rpc') return;
   const key = keyFor(cfg, msg.watchId);
   let reply;
+  let id; // echoed in the reply, so an old reply can't be passed off as the answer to a new request
   try {
     if (!key) throw new Error('This watch is not paired with this Mac');
     const request = unseal(key, msg.box, msg.watchId);
+    id = freshRequest(request);
     const [status, body] = await api(String(request.method || 'GET'), String(request.path || '/'), request.body || {}, { viaRelay: true });
-    reply = seal(key, { status, body }, msg.watchId);
+    reply = seal(key, { status, body, id }, msg.watchId);
   } catch (err) {
-    reply = key ? seal(key, { status: 400, body: { error: err.message || 'Bad request' } }, msg.watchId) : null;
+    reply = key ? seal(key, { status: 400, body: { error: err.message || 'Bad request' }, id }, msg.watchId) : null;
   }
   ws.send(JSON.stringify({ type: 'rpc-reply', id: msg.id, box: reply }));
 }
