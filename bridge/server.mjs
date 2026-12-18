@@ -169,8 +169,9 @@ function relayedText(raw) {
 
 // Folds transcript entries into `st` (from an earlier call, or fresh), so new lines can be added
 // as they are written instead of re-reading the file.
-function parseEntries(entries, st = { title: '', lastPrompt: '', cwd: '', turns: [], choices: null }) {
+function parseEntries(entries, st = { title: '', lastPrompt: '', cwd: '', turns: [], choices: null, promptedAt: 0 }) {
   let { title, lastPrompt, cwd, choices } = st; // choices: the question waiting on the user, if any
+  let promptedAt = st.promptedAt || 0; // when the user last wrote to it (ms), from the Mac or the watch
   const turns = st.turns;
   for (const e of entries) {
     if (e.cwd) cwd = e.cwd;
@@ -182,6 +183,7 @@ function parseEntries(entries, st = { title: '', lastPrompt: '', cwd: '', turns:
       : e.type === 'user' && !e.isSidechain ? relayedText(textOf(e.message?.content)) : null;
     if (relayed) {
       choices = null;
+      promptedAt = Date.parse(e.timestamp) || promptedAt;
       if (turns[turns.length - 1]?.text !== relayed) turns.push({ role: 'user', text: relayed, at: Date.parse(e.timestamp) || 0 });
       continue;
     }
@@ -209,6 +211,7 @@ function parseEntries(entries, st = { title: '', lastPrompt: '', cwd: '', turns:
     if (!text || (e.type === 'user' && text.startsWith('<'))) continue;
     if (e.type === 'user') {
       choices = null;
+      promptedAt = Date.parse(e.timestamp) || promptedAt;
     } else {
       const split = splitOptions(text);
       if (split.options.length) {
@@ -222,7 +225,7 @@ function parseEntries(entries, st = { title: '', lastPrompt: '', cwd: '', turns:
     else turns.push({ role: e.type, text });
   }
   if (turns.length > 20) turns.splice(0, turns.length - 20);
-  return { title, lastPrompt, cwd, turns, choices };
+  return { title, lastPrompt, cwd, turns, choices, promptedAt };
 }
 
 // file -> { key, summary }. Saved to disk so a restarted bridge answers at once instead of
@@ -275,6 +278,7 @@ function summarize(file) {
     project: s.cwd ? path.basename(s.cwd) : '',
     cwd: s.cwd,
     updatedAt: st.mtimeMs / 1000,
+    promptedAt: (s.promptedAt || 0) / 1000,
     preview: clip(lastReply.replace(/\s+/g, ' '), 120),
     recent: s.turns.slice(-8),
     turns: s.turns.slice(-6).map((t) => ({ role: t.role, text: clip(t.text, 1500) })),
@@ -331,6 +335,20 @@ function desktopSessions() {
     }
   }
   return out.size ? out : null;
+}
+
+// Seconds since the last keyboard or mouse input on this Mac, or null if it can't be read.
+let idleRead = { at: 0, value: null };
+function idleSeconds() {
+  if (Date.now() - idleRead.at < 5000) return idleRead.value;
+  let value = null;
+  try {
+    const out = execFileSync('/usr/sbin/ioreg', ['-c', 'IOHIDSystem', '-d', '4'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    const m = out.match(/"HIDIdleTime" = (\d+)/);
+    if (m) value = Math.round(Number(m[1]) / 1e9);
+  } catch { /* not a Mac, or ioreg missing: unknown */ }
+  idleRead = { at: Date.now(), value };
+  return value;
 }
 
 // ---------- sessions open on the Mac ----------
@@ -1196,11 +1214,13 @@ async function api(method, pathname, body, { viaRelay = false } = {}) {
         return {
           id: s.id, title: record?.title ? clip(record.title, 60) : s.title,
           project: record?.cwd ? path.basename(record.cwd) : s.project,
-          updatedAt: s.updatedAt, state, needsYou, preview: s.preview, watchCopy: Boolean(forks[s.id]), older,
+          updatedAt: s.updatedAt, promptedAt: s.promptedAt || 0, state, needsYou, preview: s.preview,
+          watchCopy: Boolean(forks[s.id]), older,
         };
       });
     const sessions = [...all.filter((s) => !s.older).slice(0, 30), ...all.filter((s) => s.older).slice(0, 20)];
-    return [200, { sessions }];
+    // How long since anyone touched this Mac's keyboard or mouse: someone at it sees its sessions.
+    return [200, { sessions, idleSeconds: idleSeconds() }];
   }
 
   if (method === 'GET' && id && !action) {
